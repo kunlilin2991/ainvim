@@ -3,6 +3,8 @@ return {
   {
     "nvim-treesitter/nvim-treesitter",
     opts = {
+      -- 编辑时和 == 都使用 Vim 的文件类型缩进。
+      indent = { enable = false },
       ensure_installed = {
         "c", "cpp", "lua", "vim", "vimdoc", "bash", "make", "json", "yaml",
       },

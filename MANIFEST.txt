@@ -1,7 +1,7 @@
 ainvim repository (online installer)
-date: 2026-11-19T17:18:01+08:00
+date: 2026-12-01T16:49:52+08:00
 config_version: VERSION = "2026-11-16.4"
-config_files: 27
+config_files: 29
 launcher: ~/.local/bin/nvim (aivim compatible)
 default nvim: ~/.config/nvim -> nvim-ai
 cmdline: noice (top, cmdheight=0)

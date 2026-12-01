@@ -37,6 +37,25 @@ return {
       vim.g.indentLine_conceallevel = 1
       vim.g.vim_json_conceal = 0
     end,
+    config = function()
+      -- nvim-treesitter 的 json 查询会 conceal 双引号,indentLine 又把 conceallevel 设为 1,
+      -- 引号就消失了;JSON 窗口强制 conceallevel=0(代价:JSON 里没有缩进指示线)。
+      -- indentLine 的 BufWinEnter 可能排在我们后面,所以推迟一拍再设置。
+      vim.api.nvim_create_autocmd("BufWinEnter", {
+        callback = function(ev)
+          local ft = vim.bo[ev.buf].filetype
+          if ft ~= "json" and ft ~= "jsonc" then
+            return
+          end
+          local win = vim.api.nvim_get_current_win()
+          vim.schedule(function()
+            if vim.api.nvim_win_is_valid(win) then
+              vim.api.nvim_set_option_value("conceallevel", 0, { win = win })
+            end
+          end)
+        end,
+      })
+    end,
   },
 
   -- 文件树(vimrc: NERDTree, ;n 切换)

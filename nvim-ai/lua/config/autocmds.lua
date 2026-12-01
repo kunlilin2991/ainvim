@@ -1,20 +1,46 @@
 -- autocmds.lua —— 少量必要的行为固定
 local grp = vim.api.nvim_create_augroup("Aivim", { clear = true })
 
--- 内核/C 文件强制 8 宽 tab/noexpandtab,防止 LazyVim 的 filetype 默认改回空格
-vim.api.nvim_create_autocmd("FileType", {
+-- 首次新建文件时，Lazy 的加载事件可能使内置检测跳过当前缓冲区。
+vim.api.nvim_create_autocmd("BufNewFile", {
   group = grp,
-  pattern = { "c", "cpp", "objc", "objcpp", "make" },
-  callback = function()
-    vim.opt_local.tabstop = 8
-    vim.opt_local.shiftwidth = 8
-    vim.opt_local.softtabstop = -1
-    vim.opt_local.expandtab = false
-    vim.opt_local.smarttab = false
-    vim.opt_local.autoindent = true
-    vim.opt_local.smartindent = true
+  callback = function(ev)
+    if vim.bo[ev.buf].filetype ~= "" then
+      return
+    end
+    local ft, on_detect = vim.filetype.match({ buf = ev.buf })
+    if ft then
+      if on_detect then
+        on_detect(ev.buf)
+      end
+      vim.bo[ev.buf].filetype = ft
+    end
   end,
-  desc = "kernel style: 8-wide tabs, noexpandtab",
+  desc = "为首次新建的文件加载对应的缩进规则",
+})
+
+-- Vim 的缩进脚本用语法组识别多行字符串、注释和 Shell here-doc。
+local function restore_indent_syntax(buf)
+  if not vim.api.nvim_buf_is_loaded(buf) or not vim.b[buf].ts_highlight then
+    return
+  end
+  local options = vim.bo[buf]
+  if options.indentexpr ~= "" and options.syntax == "" then
+    options.syntax = options.filetype
+  end
+end
+
+vim.api.nvim_create_autocmd({ "BufWinEnter", "FileType" }, {
+  group = grp,
+  callback = function(ev)
+    if ev.event == "FileType" then
+      -- 同一事件中 Tree-sitter 启动高亮时会清空 syntax。
+      vim.schedule(function() restore_indent_syntax(ev.buf) end)
+    else
+      restore_indent_syntax(ev.buf)
+    end
+  end,
+  desc = "加载文件类型缩进所需的 Vim 语法组",
 })
 
 -- quickfix 窗口里按 q 直接关闭(等价 :cclose)

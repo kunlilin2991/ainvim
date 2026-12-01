@@ -18,6 +18,15 @@ opt.smarttab = false
 opt.autoindent = true
 opt.smartindent = true
 
+-- 旧 Vim 的 YAML 插件沿用全局缩进宽度，并将 Tab 展开为空格。
+vim.g.yaml_recommended_style = 0
+
+-- 缩进由 vimrc 和文件类型决定，保留 .editorconfig 的其他设置。
+local properties = require("editorconfig").properties
+properties.indent_style = nil
+properties.indent_size = nil
+properties.tab_width = nil
+
 -- 行号(vimrc: number + relativenumber)
 opt.number = true
 opt.relativenumber = true
@@ -101,6 +110,19 @@ if vim.env.SSH_TTY or vim.env.SSH_CONNECTION then
   }
 else
   opt.clipboard = "unnamedplus"
+end
+
+
+-- F 键: 某些终端/tmux 的 terminfo 缺 t_k2,导致 <F2> 被当成字面量(~@k)。
+-- 显式补上常见序列;WezTerm/xterm 一般是 \EOQ,tmux 变体是 \E[12~。
+do
+  local k2 = vim.fn.eval("&t_k2")
+  if k2 == "" then
+    vim.o.termguicolors = vim.o.termguicolors
+    vim.cmd([[execute "set t_k2=\eOQ"]])
+    vim.cmd([[execute "set t_k3=\eOR"]])
+    vim.cmd([[execute "set t_k4=\eOS"]])
+  end
 end
 
 -- 说明:
