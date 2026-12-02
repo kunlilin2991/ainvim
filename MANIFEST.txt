@@ -1,5 +1,5 @@
 ainvim repository (online installer)
-date: 2026-12-01T16:49:52+08:00
+date: 2026-12-02T11:25:23+0800
 config_version: VERSION = "2026-11-16.4"
 config_files: 29
 launcher: ~/.local/bin/nvim (aivim compatible)

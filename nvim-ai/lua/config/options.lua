@@ -93,8 +93,8 @@ opt.splitright = true
 opt.splitbelow = true
 
 
--- 剪贴板: SSH 场景优先用 OSC52(把内容发回本地终端,由本地 WezTerm/终端写入剪贴板)
--- 本机有 xclip/xsel/wl-copy 时也一并启用 + 寄存器
+-- 剪贴板: SSH 场景用 OSC52(把内容发回本地终端,由本地 WezTerm/终端写入剪贴板)。
+-- 经 tmux 时需要 tmux 侧 `set-clipboard on`(见 tmux/nvim-ai-mouse.conf),否则 OSC52 不会转发到本地。
 if vim.env.SSH_TTY or vim.env.SSH_CONNECTION then
   opt.clipboard = "unnamedplus"
   vim.g.clipboard = {

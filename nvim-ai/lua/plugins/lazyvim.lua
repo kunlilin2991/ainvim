@@ -11,7 +11,12 @@ return {
   {
     "folke/noice.nvim",
     opts = {
-      cmdline = { enabled = true },
+      cmdline = {
+        enabled = true,
+        -- :tselect/inputlist/confirm 这类带 prompt 的输入走底部经典命令行;
+        -- 否则 noice 会把 prompt 合进 Confirm 弹窗并吞掉输入回显(看不到敲的数字)
+        format = { input = { view = "cmdline" } },
+      },
       messages = { enabled = true },
       popupmenu = { enabled = true },
     },

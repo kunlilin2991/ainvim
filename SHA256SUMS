@@ -1,5 +1,5 @@
 b1378e92da39da436bf6e1634b46c980c3de4a3e9b727dc522d91928c23e37aa  ./.gitignore
-e52e6f9e99ec913684bf985f7e2a88e05dd2e47f23225c493e92c1004bf69f14  ./MANIFEST.txt
+832f4302dd43b96c7411f21042e679289c280ea3c167d29cd4bc91e9c1b7431e  ./MANIFEST.txt
 247947afab4f78892e4232fd571374ecf03bbd809e4692e78bbe28745cb80f16  ./README-INSTALL.md
 8ba728c767f43307a6635d32e998c1cfa794459730d2770cfe7f02d76e367f4b  ./README.md
 4a178d2ced0f6557d8a16d787727d591d687b6740d0657f9272d6f8f364a8970  ./REQUIREMENTS.md
@@ -22,13 +22,13 @@ c6d95581bc47e4016d4d3ab7db8fa8ec3ad18f17e8b97a13202b13adbef8b909  ./nvim-ai/lua/
 7c56e4a982dfbbe15b06fa880b3f838518ed2f3428eb4f49e216f23f159bf35a  ./nvim-ai/lua/config/autocmds.lua
 d3d70217dbaf2ea822bb17591def3c74f62e210505990561fc5eb448d0153b0f  ./nvim-ai/lua/config/keymaps.lua
 3f693a177127cca3b97992c6041a182ba520059671cf44c84964df9e221e26fe  ./nvim-ai/lua/config/lazy.lua
-0732ef7f1a1c3fb373aab46eeed1b31f0e8973028ea05cc6083901a765b2e42f  ./nvim-ai/lua/config/options.lua
+a65254dc55b50c907c8ede6aed8c42d4a1938e45c6aa745441415623d1500fbe  ./nvim-ai/lua/config/options.lua
 fc17d902072138bafb66f1ad1a6e749c78d840e02209f890f35eb36af805423a  ./nvim-ai/lua/plugins/ai.lua
 ec70d0833b0b4569f0a622794b276fd53aaaaf22e9b4b6f5dded11efaa3d55b1  ./nvim-ai/lua/plugins/bufferline.lua
 c9d2ace736ed75ec4c443ccad66f3541169ffd74fac77989174e181e75cbcad4  ./nvim-ai/lua/plugins/colorscheme.lua
 ccf0786b5528d0bd312af40706911d0c8bb567addcb81b07069b317d695085db  ./nvim-ai/lua/plugins/completion.lua
 316877126cd4ac509fcfa69d27967a104db9c2aada5857ce6dafb9f40836bc2e  ./nvim-ai/lua/plugins/editor.lua
-8fcb1c240a31f0ebe2b0666b9e7561ca91e09842472fabf75abc4d99c9411d90  ./nvim-ai/lua/plugins/lazyvim.lua
+aea34595c6ea5c887a99d46783ae43490089f157a33a1d8d105a91a9676721f2  ./nvim-ai/lua/plugins/lazyvim.lua
 102f31ba46d1024f18189d5b94c4ac1bbb1eeb6d302b4c1a1c5b2634535aada0  ./nvim-ai/lua/plugins/legacy.lua
 5f55ed40c330dadecc68197e79ecb0081fb53127d5dfd1c2ce9fc8201fd705d9  ./nvim-ai/lua/plugins/lsp.lua
 ea890e31947f207f62d1b5f0946d3848c1c329accdf5fe7473bde50b28e64ee8  ./nvim-ai/lua/plugins/treesitter.lua
@@ -38,4 +38,4 @@ a0f846940579b10d426ce0987345cbc08f7b993f0cc221f8bdf8fc9578f2628a  ./nvim-ai/scri
 d102105ad92583fbeda6404ec169e38141de337116673f401678f7d5c6c005e7  ./scripts/make-offline-bundle.sh
 5d32655210b5d1b9e237f63fdb1e8dcfb654ca3eda4873f67f40a6f2192df5b2  ./scripts/push-github.sh
 83fdf9b703a157a1a3a0ac9663609149f8e0626718f015b3369d1e71d61db7ad  ./scripts/ssh-proxy.py
-e531107a220cda2a6285888f386fe8d49945b1c782db519812fbd89813a55957  ./tmux/nvim-ai-mouse.conf
+f21a42530a8fb72e28c34b2b26a41b4c70d7a5c30b5afd721e0756e4f020a8b6  ./tmux/nvim-ai-mouse.conf
