@@ -5,7 +5,7 @@
 ## 一条命令安装
 
 ```sh
-cd ~/tmp/ainvim
+cd ~/ainvim
 chmod +x install.sh
 ./install.sh
 ```

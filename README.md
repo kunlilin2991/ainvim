@@ -12,7 +12,7 @@ AI 时代的 Neovim 配置 + 一键安装器，面向大型 **C/C++ 代码库**�
 ## 快速开始
 
 ```sh
-cd ~/tmp/ainvim
+cd ~/ainvim
 ./install.sh              # 启动时会询问是否离线
 ./install.sh --offline-bundle /path/ainvim-offline-*.tar.gz
 ```
