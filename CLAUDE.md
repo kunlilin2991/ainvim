@@ -67,4 +67,4 @@ NVIM_APPNAME=nvim-ai nvim --headless -c 'lua print(vim.fn.stdpath("config"))' +q
 # :IndexStatus
 ```
 
-配置版本：`nvim-ai/init.lua` 里的 `VERSION`；发布元数据见 `MANIFEST.txt` / `SHA256SUMS`。
+配置版本：`nvim-ai/lua/aivim/index.lua` 里的 `VERSION`；发布元数据见 `MANIFEST.txt` / `SHA256SUMS`。
