@@ -30,7 +30,10 @@ local function code_buf()
 end
 
 local function agent_cmd()
-  return vim.env.AIVIM_AGENT_CMD or "claude"
+  -- claude 的 fullscreen TUI 会用 alternate screen + 自己接管鼠标,
+  -- 导致 nvim 里既没有 scrollback 也收不到滚轮;强制 classic 渲染。
+  return vim.env.AIVIM_AGENT_CMD
+    or "CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN=1 CLAUDE_CODE_DISABLE_MOUSE=1 claude"
 end
 
 local function term_alive(entry)
@@ -64,7 +67,7 @@ function M.open(opts)
   -- 默认右侧竖直分割
   local vertical = opts.vertical ~= false
   if vertical then
-    local width = opts.width or math.max(60, math.floor(vim.o.columns * 0.42))
+    local width = opts.width or math.max(1, math.floor(vim.o.columns / 3))
     vim.cmd("botright " .. width .. "vnew")
   else
     local height = opts.height or math.max(10, math.floor(vim.o.lines * 0.4))
@@ -222,6 +225,11 @@ function M.send_text(text)
   end
   -- 括号粘贴模式:多行/特殊字符不会被当成按键
   vim.fn.chansend(chan, "\27[200~" .. text .. "\27[201~")
+  -- visual 里触发时先退出,否则切到终端后仍是 visual,无法输入
+  local mode = vim.fn.mode()
+  if mode == "v" or mode == "V" or mode == "\22" then
+    vim.cmd("normal! \27")
+  end
   -- 聚焦终端并进入插入模式
   for _, w in ipairs(vim.api.nvim_tabpage_list_wins(tab)) do
     if vim.api.nvim_win_get_buf(w) == entry.buf then
