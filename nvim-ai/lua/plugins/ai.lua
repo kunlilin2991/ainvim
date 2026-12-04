@@ -198,7 +198,7 @@ return {
     },
     config = function(_, opts)
       require("agentic").setup(opts)
-      -- 注册全局 F2/F3/F4(不依赖先打开终端)
+      -- 键位已改为 ;; 前缀;setup_keys 仅保留兼容占位
       require("aivim.agent_term").setup_keys()
     end,
     keys = {

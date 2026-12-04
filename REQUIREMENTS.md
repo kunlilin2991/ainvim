@@ -24,7 +24,7 @@
 - 缓冲区：`;1`…`;12`、`[b`、`]b`、`;Q`。
 - 窗口：`wn`、`;wl`、`;wr`、`;wj`、`;wk`。
 - 搜索：`;/`、`;.`、`;m`。
-- easymotion：`;;w` 向后词首、`;;W` 向前词首；`;;f` 向后字符、`;;F` 向前字符。
+- easymotion：`;;w` 向前/下词首、`;;W` 向后/上词首；`;;f` 向前/下字符、`;;F` 向后/上字符。
 - 文件/结构：`;n`、`;f`、`;a`、`F9`/`;tb`、`;td`。
 - 注释：`;cc`、`;cu`、`;cn`、`;cA`；可视 `<Enter>` 对齐。
 - 编辑：`;sp`、`F8`、`;bm`、`<C-k>`/`<C-j>`。
@@ -47,13 +47,9 @@
 ## 5. AI / MCP
 
 - `agentic.nvim` + ACP：Claude Code、Codex、Gemini、OpenCode 等；复用 CLI 登录/API key。
-- 前缀 `;i`：
-  - `;ic`/`;it` 面板；`;iP` 选择 provider
-  - `;ie` 解释当前函数（自动提交，只带函数体）
-  - `;iE` 解析当前文件（自动提交，不塞整个文件）
-  - `;ix` 解释选区（visual，自动提交，>800 行拦截）
-  - `;ia`/`;ib`/`;is`/`;id` 加入上下文/诊断
-  - `;iR`/`;ir`/`;iS`/`;i?` 新会话/恢复/停止/帮助
+- 前缀 `;;`：
+  - 终端 agent：`;;a` 打开/切换、`;;s` 发送选区/当前行（含代码，不提交）、`;;p` 只发路径+行号、`;;q` 关闭
+  - ACP 面板：`;;A` 开关、`;;P` 选择 provider、`;;N`/`;;r` 新会话/恢复、`;;v`/`;;b`/`;;g` 发选区/加文件/加函数、`;;X` 停止、`;;?` 帮助
 - `aicx mcp` 提供只读工具：`workspace_info`、`find_definition`、`find_references`、`find_symbol`、`search_text`、`list_files`、`read_file`、`git_diff`。
 - 可注册到任意 MCP 客户端；仓库示例为 Claude Code / Codex。
 
@@ -79,6 +75,6 @@
 - `scripts/check.lua`：按键/选项审计 `missing=0`。
 - `:IndexStatus`：workspace/profile/arch/indexed/files/size 正确。
 - 在样本 C/C++ 工程上验证定义/引用查询。
-- `;ie`/`;iE`/`;ix` 只带函数/选区。
+- `;;s` 发送选区/当前行及代码，`;;p` 只发路径+行号。
 - MCP 客户端能看到 `aivim-gtags` 工具。
 - 鼠标滚轮在 Agentic Chat / quickfix / help 窗口可用。

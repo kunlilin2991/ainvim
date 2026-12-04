@@ -80,10 +80,12 @@ README-INSTALL.md          详细安装说明
 | `<C-\>` | 智能定义：1 个直接跳，多个列表 |
 | `;gr` / `;gs` / `;gt` | 引用 / 符号 / 文本 |
 | `;gc` / `;gd` | callers / callees |
-| `;;w` / `;;W` | easymotion 词首（后 / 前） |
-| `;;f` / `;;F` | easymotion 字符（后 / 前） |
-| `;ie` / `;iE` / `;ix` | 解释函数 / 解析文件 / 解释选区 |
-| `;ic` / `;iP` | AI 面板 / 选择 provider |
+| `;;w` / `;;W` | easymotion 词首（前 / 后） |
+| `;;f` / `;;F` | easymotion 字符（前 / 后） |
+| `;;a` / `;;q` | 打开/切换 agent 终端 / 关闭 |
+| `;;s` / `;;p` | 发送选区或当前行（含代码）/ 只发路径+行号 |
+| `;;A` / `;;P` | ACP 面板 / 选择 provider |
+| `;;v` / `;;b` / `;;g` | ACP：发选区 / 加当前文件 / 加当前函数 |
 | `;1`…`;12`、`[b`/`]b` | 缓冲区 |
 | `wn`、`;wl/wr/wj/wk` | 窗口 |
 | `q`（quickfix 内） / `;gh` | 关闭 quickfix |
@@ -104,9 +106,10 @@ README-INSTALL.md          详细安装说明
 ## AI / MCP
 
 ```vim
-;ic              " 打开 Agent 面板（默认 Claude）
-;iP              " 选择 provider
-;ie / ;iE / ;ix  " 自动解释
+;;a              " 打开/切换 agent 终端（默认 Claude）
+;;s              " 发送选区/当前行（含代码，不提交）
+;;p              " 只发路径+行号
+;;A              " ACP 面板；;;P 选择 provider
 ```
 
 MCP：
