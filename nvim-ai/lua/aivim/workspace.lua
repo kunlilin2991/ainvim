@@ -34,9 +34,20 @@ function M.invalidate()
   cache = {}
 end
 
+-- 同一个索引可被不同目录的 buffer 引用。更新后直接复用索引器返回的状态。
+function M.updated(info)
+  for dir, ws in pairs(cache) do
+    if ws.cache == info.cache then
+      cache[dir] = info
+    end
+  end
+end
+
 ---@param path string|nil
+---@param profile string|nil
+---@param arch string|nil
 ---@return table|nil
-function M.detect(path)
+function M.detect(path, profile, arch)
   if not path or path == "" then
     path = vim.api.nvim_buf_get_name(0)
   end
@@ -44,10 +55,18 @@ function M.detect(path)
   if not dir then
     return nil
   end
-  if cache[dir] then
+  local auto = not profile and not arch
+  if auto and cache[dir] then
     return cache[dir]
   end
-  local res = vim.system({ python, script, "workspace", "detect", "--json", dir }, { text = true }):wait()
+  local args = { python, script, "workspace", "detect", "--json", dir }
+  if profile then
+    vim.list_extend(args, { "--profile", profile })
+  end
+  if arch then
+    vim.list_extend(args, { "--arch", arch })
+  end
+  local res = vim.system(args, { text = true }):wait()
   if res.code ~= 0 or not res.stdout or res.stdout == "" then
     return nil
   end
@@ -55,7 +74,9 @@ function M.detect(path)
   if not ok or type(info) ~= "table" or not info.root then
     return nil
   end
-  cache[dir] = info
+  if auto then
+    cache[dir] = info
+  end
   return info
 end
 

@@ -54,19 +54,30 @@ docs/mcp.md
 - 平台类 repo
 - 内核/驱动类树（可选支持，不是硬约束）
 
-没有索引时后台建库，不阻塞编辑；建库写临时目录，成功后原子替换。
+首次打开已有源码文件时，Neovim 会在后台建库。完整构建先写临时目录，成功后一起替换数据库、`files.list` 和 `meta.json`。
 
-项目级可用 `.aivim-index.json` 覆盖：
+打开或切换源码文件、终端重新获得焦点、光标停留时，Neovim 会检查当前文件的磁盘修改时间。文件比上次扫描开始时间新、清单丢失或距上次成功建库或更新超过 7 天，都会触发后台增量更新。保存文件也会触发更新。同一索引在两秒内收到的请求会合并，扫描期间的新写入会再触发一轮。
+
+事件只检查当前文件。若外部工具修改了其他文件，可以切换过去或执行 `:IndexUpdate`。索引读取已落盘的内容，未保存的编辑不会进入索引。
+
+### 自定义项目范围
+
+在工程根目录创建 `.aivim-index.json`。默认的内核模块发现依据目录结构和 `Kbuild` 等标记。特殊的目录布局和排除项可以写在各工程自己的配置里。下面的例子只扫描两个源码目录。
 
 ```json
 {
   "profile": "generic-c",
   "arch": "all",
   "include": ["src", "include"],
-  "exclude": ["**/build/**", "**/out/**"],
+  "skip_dirs": ["archive", "fixtures"],
+  "exclude": ["src/legacy/*", "*.generated.h"],
   "extensions": [".c", ".h", ".cc", ".cpp", ".hpp"]
 }
 ```
+
+各字段均可省略。`include` 指定文件或目录，填写后会替代默认扫描范围。`skip_dirs` 按目录名跳过整棵子树，`exclude` 用 glob 匹配相对工程根目录的文件路径。`extensions` 指定带点的文件扩展名。只想排除几个目录时，单独配置 `skip_dirs` 即可。
+
+修改配置后执行 `:IndexBuild`。定义查找未命中时的文本兜底和普通文本搜索共用索引文件清单。旧缓存缺少清单时会尝试从 `GPATH` 读取，当前文件尚未入库时会重新应用项目的选取规则。
 
 ### 命令
 
@@ -85,6 +96,7 @@ python3 ~/.config/nvim-ai/tools/aicx.py workspace detect --json <path>
 python3 ~/.config/nvim-ai/tools/aicx.py index build <path> --json
 python3 ~/.config/nvim-ai/tools/aicx.py index update <path> --json
 python3 ~/.config/nvim-ai/tools/aicx.py index status <path> --json
+python3 ~/.config/nvim-ai/tools/aicx.py index files <path>
 python3 ~/.config/nvim-ai/tools/aicx.py query refs <symbol> --path <file>
 ```
 

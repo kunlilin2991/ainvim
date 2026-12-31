@@ -3,7 +3,7 @@
 --  * 建库/增量交给 aicx.py,缓存永远在 ~/.cache/nvim-ai/index
 --  * 查询直接用 global,绝对路径进 quickfix
 --  * 打开新工作区时自动检测;没有索引则后台异步建
-local M = { VERSION = "2026-11-16.4" }
+local M = { VERSION = "2026-12-31.1" }
 local workspace = require("aivim.workspace")
 local python = workspace.python()
 local script = workspace.script()
@@ -11,7 +11,7 @@ local script = workspace.script()
 local WARN = vim.log.levels.WARN
 local ERR = vim.log.levels.ERROR
 
-local building = {}
+local uv = vim.uv or vim.loop
 local pending = {}
 local jobs = {}
 
@@ -96,108 +96,135 @@ function M.refresh(buf)
 end
 
 -- ── 建库/增量 ─────────────────────────────────────────────────────────
+local function source_time(buf)
+  local stat = uv.fs_stat(vim.api.nvim_buf_get_name(buf))
+  if stat and stat.type == "file" then
+    return stat.mtime.sec + stat.mtime.nsec / 1e9
+  end
+end
+
+local function refresh_index(info)
+  workspace.updated(info)
+  local last = vim.g.aivim_last_ws
+  if last and last.cache == info.cache then
+    vim.g.aivim_last_ws = info
+  end
+  for _, b in ipairs(vim.api.nvim_list_bufs()) do
+    if vim.api.nvim_buf_is_loaded(b) then
+      local ws = vim.b[b].aivim_ws
+      if ws and ws.cache == info.cache then
+        vim.b[b].aivim_ws = info
+      end
+    end
+  end
+end
+
+local start_index
+
+local function changed_during(job, buf, mtime)
+  -- 机器间时钟有偏差时，未来时间戳本身不能让任务完成后无限重试。
+  return mtime and mtime > job.started and (buf ~= job.buf or mtime ~= job.mtime)
+end
+
+-- 每个索引最多运行一个任务。两秒内的事件合并，运行期间的新写入留到下一轮。
+local function queue_index(info, action, force)
+  local key = info.cache
+  if jobs[key] then
+    jobs[key].again = true
+    return
+  end
+  if pending[key] then
+    return
+  end
+  pending[key] = vim.defer_fn(function()
+    pending[key] = nil
+    start_index(info, action or "update", force)
+  end, 2000)
+end
+
+start_index = function(info, action, force)
+  local key, root = info.cache, info.root
+  if jobs[key] then
+    return
+  end
+  if pending[key] then
+    pending[key]:close()
+    pending[key] = nil
+  end
+  if vim.fn.filereadable(script) == 0 or vim.fn.isdirectory(root) == 0 then
+    notify("找不到索引器或工作区: " .. root, ERR)
+    return
+  end
+  local args = {
+    python, script, "index", action, root, "--json",
+    "--profile", info.profile, "--arch", info.arch,
+  }
+  if force then
+    table.insert(args, "--force")
+  end
+  if action == "build" then
+    local indexing = vim.g.aivim_indexing or {}
+    indexing[root] = true
+    vim.g.aivim_indexing = indexing
+    notify("后台建索引: " .. root .. " (" .. info.profile .. ")")
+  end
+  local sec, usec = uv.gettimeofday()
+  local job = { started = sec + usec / 1e6, buf = vim.api.nvim_get_current_buf(), mtime = source_time(0) }
+  jobs[key] = job
+  job.proc = vim.system(args, { cwd = root, text = true }, vim.schedule_wrap(function(res)
+    jobs[key] = nil
+    if action == "build" then
+      local indexing = vim.g.aivim_indexing or {}
+      indexing[root] = nil
+      vim.g.aivim_indexing = indexing
+    end
+    if job.cancelled then
+      return
+    end
+    local ok, data = pcall(vim.json.decode, res.stdout or "")
+    if res.code ~= 0 or not ok or type(data) ~= "table" or not data.ok then
+      notify("索引失败: " .. ((res.stderr or "") .. (res.stdout or "")):sub(1, 800), ERR)
+      return
+    end
+    if data.busy then
+      queue_index(info, action, force)
+      return
+    end
+    refresh_index(data)
+    if action == "build" and not data.skipped then
+      notify(string.format("索引完成: %d 文件 / %.1fs / %.0fMB", data.files, data.seconds, data.bytes / 1048576))
+    end
+    -- 外部工具可能在扫描中改写当前文件，期间 Neovim 未必再次触发 CursorHold。
+    local current = vim.b.aivim_ws
+    local changed = current and current.cache == key
+      and changed_during(job, vim.api.nvim_get_current_buf(), source_time(0))
+    if job.again or changed then
+      queue_index(data)
+    end
+  end))
+end
+
 function M.build(root, profile, arch, opts)
-  opts = opts or {}
-  if not root then
+  local info = root and workspace.detect(root, profile, arch)
+  if not info then
     notify("无法识别工作区", WARN)
     return
   end
-  if vim.fn.filereadable(script) == 0 then
-    notify("找不到 " .. script, ERR)
-    return
-  end
-  if building[root] then
-    return
-  end
-  building[root] = true
-  vim.g.aivim_indexing = vim.g.aivim_indexing or {}
-  vim.g.aivim_indexing[root] = true
-  notify("后台建索引: " .. root .. " (" .. (profile or "auto") .. (opts.force and ", force" or "") .. ")")
-
-  local args = { python, script, "index", "build", root, "--json" }
-  if profile then
-    table.insert(args, "--profile")
-    table.insert(args, profile)
-  end
-  if arch then
-    table.insert(args, "--arch")
-    table.insert(args, arch)
-  end
-  if opts.force then
-    table.insert(args, "--force")
-  end
-
-  jobs[root] = vim.system(args, { cwd = root, text = true }, function(res)
-    vim.schedule(function()
-      building[root] = nil
-      jobs[root] = nil
-      if vim.g.aivim_indexing then
-        vim.g.aivim_indexing[root] = nil
-      end
-      workspace.invalidate()
-      if res.code == 0 then
-        local ok, data = pcall(vim.json.decode, res.stdout or "")
-        if ok and type(data) == "table" and data.ok then
-          notify(string.format("索引完成: %s 文件 / %.1fs / %.0fMB", data.files or "?", data.seconds or 0, (data.bytes or 0) / 1048576))
-        else
-          notify("索引完成")
-        end
-      else
-        notify("索引失败: " .. ((res.stderr or "") .. (res.stdout or "")):sub(1, 800), ERR)
-      end
-      workspace.invalidate()
-      for _, b in ipairs(vim.api.nvim_list_bufs()) do
-        if vim.api.nvim_buf_is_loaded(b) then
-          local n = vim.api.nvim_buf_get_name(b)
-          if n ~= "" and vim.startswith(n, root) then
-            local info = workspace.detect(n)
-            if info then
-              vim.b[b].aivim_ws = info
-              if is_code_buffer(b) then
-                vim.bo[b].tagfunc = "v:lua.aivim_tagfunc"
-              end
-            end
-          end
-        end
-      end
-    end)
-  end)
+  start_index(info, "build", opts and opts.force)
 end
 
 function M.update(buf)
   local info = M.workspace(buf or 0)
-  if not info or not info.indexed then
-    return
+  if info then
+    queue_index(info)
   end
-  local root = info.root
-  if pending[root] or building[root] then
-    return
-  end
-  pending[root] = true
-  vim.defer_fn(function()
-    pending[root] = nil
-    if building[root] then
-      return
-    end
-    building[root] = true
-    jobs[root] = vim.system({
-      python, script, "index", "update", root, "--json",
-      "--profile", info.profile, "--arch", info.arch,
-    }, { cwd = root, text = true }, function(res)
-      vim.schedule(function()
-        building[root] = nil
-        jobs[root] = nil
-        workspace.invalidate()
-        if res.code ~= 0 then
-          notify("索引增量失败: " .. ((res.stderr or "") .. (res.stdout or "")):sub(1, 400), WARN)
-        end
-      end)
-    end)
-  end, 2000)
 end
 
-function M.ensure(buf)
-  if not file_ext_ok(buf) then
+function M.ensure(buf, written)
+  if not buf or buf == 0 then
+    buf = vim.api.nvim_get_current_buf()
+  end
+  if vim.bo[buf].buftype ~= "" or not is_code_buffer(buf) or not file_ext_ok(buf) then
     return
   end
   local info = workspace.detect(vim.api.nvim_buf_get_name(buf))
@@ -206,11 +233,28 @@ function M.ensure(buf)
   end
   vim.b[buf].aivim_ws = info
   vim.g.aivim_last_ws = info
-  vim.bo[buf].tagfunc = "v:lua.aivim_tagfunc"
+  if vim.bo[buf].tagfunc ~= "v:lua.aivim_tagfunc" then
+    vim.bo[buf].tagfunc = "v:lua.aivim_tagfunc"
+  end
+  local mtime = source_time(buf)
+  local job = jobs[info.cache]
+  if job then
+    if written or changed_during(job, buf, mtime) then
+      job.again = true
+    end
+    return
+  end
   if not info.indexed then
-    M.build(info.root, info.profile, info.arch)
-  elseif info.stale then
-    M.update(buf)
+    if mtime and not pending[info.cache] then
+      start_index(info, "build")
+    end
+    return
+  end
+  local meta = info.meta
+  local last = math.max(meta.built_at or 0, meta.updated_at or 0)
+  if written or (mtime and mtime > (meta.scan_started_at or last))
+    or os.time() - last > 7 * 86400 or not uv.fs_stat(info.cache .. "/files.list") then
+    queue_index(info)
   end
 end
 
@@ -306,36 +350,30 @@ local function regex_escape(s)
   return (s:gsub("([%.%+%-%*%?%[%]%^%$%(%)%%])", "\\%1"))
 end
 
-local function rg_exe()
-  local p = vim.fn.exepath("rg")
-  if p ~= "" then
-    return p
+-- 两种查询都由索引器提供文件清单。-H 让只有一个文件时也能解析文件名。
+local function search_files(info, pattern, limit)
+  local grep = vim.fn.executable("rg") == 1
+    and [[rg -Hn --no-heading --color never -- "$pattern"]]
+    or [[grep -HnIE -e "$pattern" --]]
+  local pipeline = [[
+    pattern=$1
+    limit=$2
+    shift 2
+    "$@" | tr '\n' '\0' | xargs -0 -r ]] .. grep .. [[ | head -n "$limit"
+  ]]
+  local cmd = {
+    "sh", "-c", pipeline, "sh", pattern, tostring(limit),
+    python, script, "index", "files", "--root", info.root,
+    "--profile", info.profile, "--arch", info.arch,
+  }
+  if is_code_buffer(0) and file_ext_ok(0) then
+    vim.list_extend(cmd, { "--current", vim.api.nvim_buf_get_name(0) })
   end
-  return nil
-end
-
--- 文本搜索优先用索引的 files.list(精确、只扫已索引文件);没有列表时按 profile 目录兜底。
-local function search_roots(info)
-  local candidates
-  if info.profile == "qcom-kernel" then
-    candidates = { "kernel_platform/common", "kernel_platform/qcom", "vendor/qcom/opensource" }
-  elseif info.profile == "kernel" then
-    candidates = { "." }
-  elseif info.profile == "android-platform" then
-    candidates = { "system", "hardware", "vendor", "frameworks/native" }
-  else
-    candidates = { "." }
+  local res = vim.system(cmd, { cwd = info.root, text = true }):wait()
+  if (not res.stdout or res.stdout == "") and res.stderr and res.stderr ~= "" then
+    notify("文本搜索失败: " .. res.stderr:sub(1, 400), WARN)
   end
-  local roots = {}
-  for _, p in ipairs(candidates) do
-    if p == "." or vim.fn.isdirectory(info.root .. "/" .. p) == 1 then
-      roots[#roots + 1] = p
-    end
-  end
-  if #roots == 0 then
-    roots = { "." }
-  end
-  return roots
+  return res.stdout or ""
 end
 
 -- kind: callers / assignments / includes / egrep
@@ -355,49 +393,8 @@ function M.search(kind, pattern, title)
     pat = "^\\s*#\\s*include.*" .. regex_escape(pattern)
   end
 
-  local rg = rg_exe()
-  local list_path = info.cache .. "/files.list"
-  local use_list = info.indexed and vim.fn.filereadable(list_path) == 1
-  local cmd
-
-  if use_list then
-    local script
-    if rg then
-      script = [[tr '\n' '\0' < "$1" | xargs -0 -r rg --no-heading --color never -n -- "$2" | head -n 5001]]
-    else
-      script = [[tr '\n' '\0' < "$1" | xargs -0 -r grep -nIE -e "$2" -- | head -n 5001]]
-    end
-    cmd = { "sh", "-c", script, "sh", list_path, pat }
-  else
-    local roots = search_roots(info)
-    local code_globs = { "*.c", "*.h", "*.S", "*.cc", "*.cpp", "*.cxx", "*.hpp", "*.hh" }
-    if rg then
-      cmd = { rg, "--no-heading", "--color", "never", "-n" }
-      for _, g in ipairs(code_globs) do
-        vim.list_extend(cmd, { "-g", g })
-      end
-      vim.list_extend(cmd, { "--", pat })
-      vim.list_extend(cmd, roots)
-    else
-      cmd = {
-        "grep", "-rnI", "-E", "--color=never",
-        "--exclude-dir=.git", "--exclude-dir=.repo", "--exclude-dir=out",
-        "--exclude-dir=prebuilts", "--exclude-dir=build",
-      }
-      for _, g in ipairs(code_globs) do
-        vim.list_extend(cmd, { "--include=" .. g })
-      end
-      vim.list_extend(cmd, { "-e", pat })
-      vim.list_extend(cmd, roots)
-    end
-  end
-
-  local res = vim.system(cmd, { cwd = info.root, text = true }):wait()
-  if res.code == 127 then
-    notify("找不到 rg/grep/xargs", WARN)
-    return
-  end
-  local items, truncated = parse_grep(res.stdout, MAX_ITEMS, info.root)
+  local out = search_files(info, pat, MAX_ITEMS + 1)
+  local items, truncated = parse_grep(out, MAX_ITEMS, info.root)
   set_qf(title, items, truncated)
 end
 
@@ -545,44 +542,18 @@ end
 
 local TAG_MAX = 200
 
-local function tag_items_from_text(out, pattern)
+local function tag_items_from_text(out, pattern, root)
   local items = {}
-  for line in (out or ""):gmatch("[^\r\n]+") do
-    local file, lno = line:match("^(.-):(%d+):")
-    if file then
-      items[#items + 1] = { name = pattern, filename = file, cmd = tostring(lno) }
-      if #items >= TAG_MAX then
-        break
-      end
-    end
+  for _, hit in ipairs(parse_grep(out, TAG_MAX, root)) do
+    items[#items + 1] = { name = pattern, filename = hit.filename, cmd = tostring(hit.lnum) }
   end
   return items
 end
 
--- 索引未完成/查不到时的 fallback:只找顶层定义/声明行(比扫所有调用点干净)
+-- GLOBAL 无匹配时只查顶层函数定义或声明，过滤掉缩进的调用点。
 function M.grep_defs(pattern, ws)
-  local rg = rg_exe()
-  local roots = {}
-  for _, p in ipairs(search_roots(ws)) do
-    roots[#roots + 1] = (p == ".") and ws.root or (ws.root .. "/" .. p)
-  end
   local pat = "^[[:alpha:]_].*\\b" .. regex_escape(pattern) .. "\\s*\\("
-  local cmd
-  if rg then
-    cmd = { rg, "-n", "--no-heading", "--color", "never", "-g", "*.c", "-g", "*.h", "-g", "*.S", "-g", "*.cc", "-g", "*.cpp", "--", pat }
-    vim.list_extend(cmd, roots)
-  else
-    cmd = {
-      "grep", "-rnI", "-E", "--color=never",
-      "--exclude-dir=.git", "--exclude-dir=.repo", "--exclude-dir=out",
-      "--exclude-dir=prebuilts", "--exclude-dir=build",
-      "--include=*.c", "--include=*.h", "--include=*.S",
-      "--include=*.cc", "--include=*.cpp", "-e", pat,
-    }
-    vim.list_extend(cmd, roots)
-  end
-  local res = vim.system(cmd, { cwd = ws.root, text = true }):wait()
-  return tag_items_from_text(res.stdout or "", pattern)
+  return tag_items_from_text(search_files(ws, pat, TAG_MAX), pattern, ws.root)
 end
 
 function M.tagfunc(pattern, _flags, _info)
@@ -634,21 +605,16 @@ function M.definition()
     notify("光标下没有符号", WARN)
     return
   end
-  local items = M.tagfunc(word)
-  if not items or #items == 0 then
-    notify("未找到定义: " .. word, WARN)
-    return
+  if vim.bo.tagfunc ~= "v:lua.aivim_tagfunc" then
+    M.ensure(0)
   end
-  local arg = vim.fn.escape(word, " \t|")
-  if #items == 1 then
-    local ok, err = pcall(vim.cmd, "tag " .. arg)
-    if not ok then
+  -- :tjump 原生支持单个结果直跳、多个结果列出，避免先查询再 :tag 搜索两遍。
+  local ok, err = pcall(vim.cmd, "tjump " .. vim.fn.escape(word, " \t|"))
+  if not ok then
+    if tostring(err):find("E426:", 1, true) then
+      notify("未找到定义: " .. word, WARN)
+    else
       notify("跳转失败: " .. tostring(err), WARN)
-    end
-  else
-    local ok, err = pcall(vim.cmd, "tselect " .. arg)
-    if not ok then
-      notify("定义列表打开失败: " .. tostring(err), WARN)
     end
   end
 end
@@ -685,6 +651,7 @@ function M.status()
     "files: " .. tostring(meta.files or "?"),
     "size: " .. string.format("%.1f MB", (data.bytes or 0) / 1048576),
     "built: " .. (meta.built_at and os.date("%Y-%m-%d %H:%M:%S", math.floor(meta.built_at)) or "?"),
+    "updated: " .. (meta.updated_at and os.date("%Y-%m-%d %H:%M:%S", math.floor(meta.updated_at)) or "?"),
     "cache: " .. tostring(data.cache),
   }
   vim.notify(table.concat(lines, "\n"), vim.log.levels.INFO)
@@ -692,17 +659,18 @@ end
 
 function M.cancel()
   local info = M.workspace(0)
-  local root = info and info.root
-  if root and jobs[root] then
-    pcall(function()
-      jobs[root]:kill("sigterm")
-    end)
-    jobs[root] = nil
-    building[root] = nil
-    if vim.g.aivim_indexing then
-      vim.g.aivim_indexing[root] = nil
+  local key = info and info.cache
+  if key and (pending[key] or jobs[key]) then
+    if pending[key] then
+      pending[key]:close()
+      pending[key] = nil
     end
-    notify("已取消索引任务: " .. root)
+    local job = jobs[key]
+    if job then
+      job.cancelled = true
+      job.proc:kill("sigterm")
+    end
+    notify("已取消索引任务: " .. info.root)
   else
     notify("当前没有正在运行的索引任务")
   end
@@ -712,7 +680,10 @@ vim.api.nvim_create_user_command("IndexBuild", function(opts)
   local target = opts.args ~= "" and opts.args or nil
   local info
   if target then
+    workspace.invalidate()
     info = workspace.detect(target)
+  elseif is_code_buffer(0) then
+    info = M.refresh(0)
   else
     info = M.workspace(0)
   end
@@ -720,7 +691,7 @@ vim.api.nvim_create_user_command("IndexBuild", function(opts)
     notify("无法识别工作区", WARN)
     return
   end
-  M.build(info.root, info.profile, info.arch, { force = true })
+  start_index(info, "build", true)
 end, { nargs = "?", complete = "dir", force = true, desc = "建/重建 gtags 索引(自动识别工作区)" })
 
 vim.api.nvim_create_user_command("IndexUpdate", function()
@@ -730,7 +701,7 @@ vim.api.nvim_create_user_command("IndexUpdate", function()
     return
   end
   if not info.indexed then
-    M.build(info.root, info.profile, info.arch)
+    start_index(info, "build")
   else
     M.update(0)
   end
@@ -769,19 +740,15 @@ end, { nargs = "?", complete = function() return { "--all" } end, force = true, 
 
 -- ── autocmds ─────────────────────────────────────────────────────────
 local grp = vim.api.nvim_create_augroup("AivimIndex", { clear = true })
-vim.api.nvim_create_autocmd({ "BufReadPost", "BufNewFile" }, {
+vim.api.nvim_create_autocmd({
+  "BufReadPost", "BufNewFile", "BufEnter", "BufWritePost",
+  "FocusGained", "CursorHold", "FileChangedShellPost",
+}, {
   group = grp,
   callback = function(ev)
-    M.ensure(ev.buf)
+    M.ensure(ev.buf, ev.event == "BufWritePost")
   end,
-  desc = "aivim: 新工作区自动检测/后台建索引",
-})
-vim.api.nvim_create_autocmd("BufWritePost", {
-  group = grp,
-  callback = function(ev)
-    M.update(ev.buf)
-  end,
-  desc = "aivim: 保存后后台增量索引",
+  desc = "aivim: 检查当前源码文件，合并编辑器和外部工具的修改",
 })
 -- FileType 晚于 BufReadPost;再补一次,防止某些打开路径漏掉 tagfunc
 vim.api.nvim_create_autocmd("FileType", {

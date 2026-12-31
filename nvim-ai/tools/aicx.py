@@ -4,7 +4,7 @@
 aicx: generic GNU GLOBAL indexer + gtags/rg MCP server for nvim-ai.
 
 设计目标:
-  * 不硬编码任何工程路径;按目录自动识别 kernel / qcom-kernel / android-platform / generic-c
+  * 按工程结构自动识别内核、平台内核、Android 和普通 C 工程
   * 索引只写 ~/.cache/nvim-ai/index/<key>,不污染源码树
   * 建库/增量用 gtags;查询用 global;文本/兜底用 rg
   * 同一套逻辑同时服务 Neovim 和 MCP(Claude Code / Codex 等)
@@ -22,6 +22,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -43,15 +44,11 @@ ANDROID_SKIP_DIRS = {
     "cts", "test", "tests", "sdk", "development", "toolchain", "proprietary",
     "prebuilts", "prebuilt", "out", "build",
 }
-HONOR_SKIP_DIRS = {"prebuilt", "prebuild", "prebuilts", "itrustee", "trustedcore", "test", "tests", "out"}
 
-KERNEL_MODULE_DIRS = {
-    "audio-kernel", "display-drivers", "camera-kernel", "bt-kernel", "data-kernel",
-    "graphics-kernel", "video-driver", "wlan", "dsp-kernel", "eva-kernel",
-    "securemsm-kernel", "synx-kernel", "datarmnet", "datarmnet-ext",
-    "audio-devicetree", "camera-devicetree", "display-devicetree",
-    "bt-devicetree", "data-devicetree",
-}
+# 沿用 CLI 和已有缓存的 profile 标识，不依赖特定厂商目录。
+PLATFORM_KERNEL = "qcom-kernel"
+KERNEL_PROFILES = ("kernel", PLATFORM_KERNEL)
+PLATFORM_COMMON = Path("kernel_platform/common")
 
 
 def eprint(*a):
@@ -112,28 +109,33 @@ def detect_arch(kernel_dir, requested=None):
     return "all"
 
 
-def classify_qcom(root, path):
-    root = Path(root)
-    path = Path(path)
-    try:
-        rel = path.resolve().relative_to(root.resolve())
-    except Exception:
-        try:
-            rel = path.relative_to(root)
-        except Exception:
-            return "android-platform"
-    parts = rel.parts
-    if not parts:
-        return "android-platform"
-    if parts[0] == "kernel_platform":
-        return "qcom-kernel"
-    if parts[0] == "vendor" and len(parts) >= 4:
-        if parts[1] == "qcom" and parts[2] == "opensource":
-            name = parts[3]
-            if name in KERNEL_MODULE_DIRS or name.endswith("-kernel"):
-                return "qcom-kernel"
-        if parts[1] == "honor" and any(p in ("kernel", "kernel_modules") for p in parts):
-            return "qcom-kernel"
+def vendor_kernel_dir(directory, has_kbuild=None):
+    """工作区识别和建库共用。遍历时复用 os.walk 的文件名，避免逐目录 stat。"""
+    name = os.path.basename(directory)
+    if name in ("kernel", "kernel_modules") or name.endswith("-kernel"):
+        return True
+    if has_kbuild is None:
+        has_kbuild = os.path.isfile(os.path.join(directory, "Kbuild"))
+    if has_kbuild:
+        return True
+    # 同一个模块的公共头文件可能和各个带 Kbuild 的子模块并列。
+    if os.path.basename(os.path.dirname(directory)) == "opensource":
+        return any(p.is_file() for p in Path(directory).glob("*/Kbuild"))
+    return False
+
+
+def platform_profile(root, path):
+    parts = path.relative_to(root).parts
+    if parts and parts[0] == PLATFORM_COMMON.parts[0]:
+        return PLATFORM_KERNEL
+    if parts and parts[0] == "vendor":
+        directory = root / "vendor"
+        for name in parts[1:]:
+            if skip_dir(name, PLATFORM_KERNEL):
+                break
+            directory /= name
+            if vendor_kernel_dir(directory):
+                return PLATFORM_KERNEL
     return "android-platform"
 
 
@@ -170,6 +172,10 @@ def db_bytes(cache):
     return total
 
 
+def last_index_time(meta):
+    return max(float(meta.get("built_at") or 0), float(meta.get("updated_at") or 0))
+
+
 def make_info(root, profile, arch, requested_root=False):
     root = Path(root).resolve()
     arch = arch or "all"
@@ -178,9 +184,8 @@ def make_info(root, profile, arch, requested_root=False):
     indexed = db_ok(cache) and bool(meta)
     if meta and (meta.get("profile") != profile or meta.get("arch") != arch):
         indexed = False
-    stale = False
-    if meta and meta.get("built_at"):
-        stale = (time.time() - float(meta["built_at"])) > 7 * 86400
+    last = last_index_time(meta or {})
+    stale = last and time.time() - last > 7 * 86400
     return {
         "root": str(root),
         "profile": profile,
@@ -200,30 +205,33 @@ def detect_workspace(path, profile=None, arch=None, root=None):
         p = p.resolve()
     except Exception:
         pass
+
+    def workspace(directory, default, explicit=False):
+        cfg = project_config(directory)
+        prof = profile or cfg.get("profile") or default
+        a = arch or cfg.get("arch")
+        if not a and prof in KERNEL_PROFILES:
+            kernel = directory / PLATFORM_COMMON if prof == PLATFORM_KERNEL else directory
+            a = detect_arch(kernel)
+        return make_info(directory, prof, a, requested_root=explicit)
+
     if root:
         r = Path(root).expanduser().resolve()
-        prof = profile or ("qcom-kernel" if (r / "kernel_platform" / "common").is_dir() else "generic-c")
-        a = arch or (detect_arch(r / "kernel_platform" / "common") if prof == "qcom-kernel" else "all")
-        return make_info(r, prof, a, requested_root=True)
+        return workspace(r, PLATFORM_KERNEL if (r / PLATFORM_COMMON).is_dir() else "generic-c", True)
 
     start = p if p.is_dir() else p.parent
 
-    # Pass 1: platform/repo root 优先。
-    # 内核树自己也可能有 .repo，所以 .repo 要先判断是不是 kernel root。
+    # Pass 1: 平台和 repo 根优先于子模块的 Git 根，显式项目配置可单独定义工作区。
     cur = start
     while True:
-        if (cur / "kernel_platform" / "common").is_dir() and (cur / "vendor").is_dir():
-            prof = profile or classify_qcom(cur, p)
-            a = arch or (detect_arch(cur / "kernel_platform" / "common") if prof == "qcom-kernel" else "all")
-            return make_info(cur, prof, a)
-        if (cur / ".repo").is_dir():
+        repo = (cur / ".repo").is_dir()
+        if (cur / PLATFORM_COMMON).is_dir() and (repo or (cur / "vendor").is_dir()):
+            return workspace(cur, platform_profile(cur, p))
+        if repo or (cur / ".aivim-index.json").is_file():
             if is_kernel_root(cur):
-                return make_info(cur, profile or "kernel", arch or detect_arch(cur))
-            prof = profile or "android-platform"
-            if (cur / "kernel_platform" / "common").is_dir() and classify_qcom(cur, p) == "qcom-kernel":
-                prof = "qcom-kernel"
-            a = arch or (detect_arch(cur / "kernel_platform" / "common") if prof == "qcom-kernel" else "all")
-            return make_info(cur, prof, a)
+                return workspace(cur, "kernel")
+            android = repo or (cur / "build" / "soong").is_dir() or (cur / "Android.bp").is_file()
+            return workspace(cur, "android-platform" if android else "generic-c")
         if cur.parent == cur:
             break
         cur = cur.parent
@@ -233,20 +241,20 @@ def detect_workspace(path, profile=None, arch=None, root=None):
     cur = start
     while True:
         if is_kernel_root(cur):
-            return make_info(cur, profile or "kernel", arch or detect_arch(cur))
+            return workspace(cur, "kernel")
         if (cur / "build" / "soong").is_dir() or (cur / "Android.bp").is_file():
-            return make_info(cur, profile or "android-platform", arch or "all")
+            return workspace(cur, "android-platform")
         if (cur / ".git").exists():
             if git_root is None:
                 git_root = cur
             if any((cur / x).exists() for x in ("Makefile", "CMakeLists.txt", "compile_commands.json", "meson.build")):
-                return make_info(cur, profile or "generic-c", arch or "all")
+                return workspace(cur, "generic-c")
         if cur.parent == cur:
             break
         cur = cur.parent
 
     base = git_root or start
-    return make_info(base, profile or "generic-c", arch or "all")
+    return workspace(base, "generic-c")
 
 
 def project_config(root):
@@ -263,7 +271,7 @@ def skip_dir(name, profile):
         return True
     if name.startswith("."):
         return True
-    if profile in ("kernel", "qcom-kernel") and name in KERNEL_SKIP_DIRS:
+    if profile in KERNEL_PROFILES and name in KERNEL_SKIP_DIRS:
         return True
     if profile == "android-platform" and name in ANDROID_SKIP_DIRS:
         return True
@@ -279,7 +287,7 @@ def file_ok(name, exts):
     return True
 
 
-def walk_files(base, root, profile, arch, exts, arch_base=None, prune_extra=None):
+def walk_files(base, root, profile, arch, exts, skip_dirs, arch_base=None):
     base = Path(base)
     if not base.exists():
         return
@@ -287,7 +295,7 @@ def walk_files(base, root, profile, arch, exts, arch_base=None, prune_extra=None
         rel_base = os.path.relpath(dirpath, str(base))
         parts_base = [] if rel_base == "." else rel_base.split(os.sep)
 
-        if arch_base is not None and profile in ("kernel", "qcom-kernel") and arch != "all":
+        if arch_base is not None and profile in KERNEL_PROFILES and arch != "all":
             if parts_base == ["arch"]:
                 dirnames[:] = [d for d in dirnames if d == arch]
             elif parts_base and parts_base[0] == "arch":
@@ -295,9 +303,7 @@ def walk_files(base, root, profile, arch, exts, arch_base=None, prune_extra=None
                     dirnames[:] = []
                     continue
 
-        dirnames[:] = [d for d in dirnames if not skip_dir(d, profile)]
-        if prune_extra:
-            dirnames[:] = [d for d in dirnames if d not in prune_extra]
+        dirnames[:] = [d for d in dirnames if d not in skip_dirs and not skip_dir(d, profile)]
 
         for fn in filenames:
             if fn.startswith("."):
@@ -310,53 +316,54 @@ def walk_files(base, root, profile, arch, exts, arch_base=None, prune_extra=None
             yield posix_rel(full, root)
 
 
-def find_named_dirs(base, names, prune):
-    base = Path(base)
-    if not base.exists():
-        return
-    for dirpath, dirnames, _ in os.walk(str(base), followlinks=False):
-        dirnames[:] = [d for d in dirnames if d not in prune and not d.startswith(".")]
-        name = os.path.basename(dirpath)
-        if name in names and Path(dirpath) != base:
-            yield Path(dirpath)
+def vendor_kernel_dirs(base, skip_dirs):
+    for directory, dirs, files in os.walk(str(base), followlinks=False):
+        if vendor_kernel_dir(directory, "Kbuild" in files):
+            dirs.clear()  # 子树交给 walk_files，避免重复扫描嵌套模块。
+            yield Path(directory)
+        else:
+            dirs[:] = [d for d in dirs if d not in skip_dirs and not skip_dir(d, PLATFORM_KERNEL)]
 
 
 def iter_files(root, profile, arch):
     root = Path(root)
     cfg = project_config(root)
-    profile = cfg.get("profile", profile)
-    arch = cfg.get("arch", arch)
     includes = cfg.get("include") or []
     excludes = cfg.get("exclude") or []
-    exts = set(cfg.get("extensions") or (KERNEL_EXTS if profile in ("kernel", "qcom-kernel") else CPP_EXTS))
+    skip_dirs = set(cfg.get("skip_dirs") or [])
+    exts = set(cfg.get("extensions") or (KERNEL_EXTS if profile in KERNEL_PROFILES else CPP_EXTS))
 
     files = set()
 
-    def add_walk(base, e=exts, arch_base=None, prune=None):
-        for f in walk_files(base, root, profile, arch, e, arch_base=arch_base, prune_extra=prune):
-            files.add(f)
+    def skipped(directory):
+        return not skip_dirs.isdisjoint(Path(posix_rel(directory, root)).parts)
+
+    def add_walk(base, arch_base=None):
+        if not skipped(base):
+            files.update(walk_files(base, root, profile, arch, exts, skip_dirs, arch_base=arch_base))
 
     if includes:
         for inc in includes:
             p = (root / inc).resolve() if not Path(inc).is_absolute() else Path(inc)
             if p.is_file():
-                if file_ok(p.name, exts):
+                if file_ok(p.name, exts) and not skipped(p.parent):
                     files.add(posix_rel(p, root))
             elif p.is_dir():
                 add_walk(p)
-    elif profile == "qcom-kernel":
-        common = root / "kernel_platform" / "common"
+    elif profile == PLATFORM_KERNEL:
+        common = root / PLATFORM_COMMON
         add_walk(common, arch_base=common)
-        add_walk(root / "kernel_platform" / "qcom")
-        opensource = root / "vendor" / "qcom" / "opensource"
-        if opensource.is_dir():
-            for d in sorted(opensource.iterdir()):
-                if d.is_dir() and (d.name in KERNEL_MODULE_DIRS or d.name.endswith("-kernel")):
+        # 部分平台把同一厂商的模块分放在平台内核树和 vendor 下。
+        vendor = root / "vendor"
+        if common.parent.is_dir() and not skipped(common.parent):
+            for d in common.parent.iterdir():
+                if d == common or skip_dir(d.name, profile) or d.is_symlink():
+                    continue
+                if d.is_dir() and (vendor / d.name).is_dir():
                     add_walk(d)
-        honor = root / "vendor" / "honor" / "chipset"
-        if honor.is_dir():
-            for d in find_named_dirs(honor, {"kernel", "kernel_modules"}, HONOR_SKIP_DIRS):
-                add_walk(d, prune=HONOR_SKIP_DIRS)
+        if "vendor" not in skip_dirs:
+            for d in vendor_kernel_dirs(vendor, skip_dirs):
+                add_walk(d)
     elif profile == "kernel":
         add_walk(root, arch_base=root)
     elif profile == "android-platform":
@@ -379,15 +386,27 @@ def iter_files(root, profile, arch):
 
 # ───────────────────────────── index build/update ─────────────────────────────
 
-def write_list(cache, files):
-    Path(cache).mkdir(parents=True, exist_ok=True)
-    path = Path(cache) / "files.list"
-    tmp = Path(str(path) + ".tmp")
-    with open(str(tmp), "w", encoding="utf-8") as f:
-        for x in files:
-            f.write(x + "\n")
-    os.replace(str(tmp), str(path))
-    return path
+def cmd_index_files(args):
+    """供 Neovim 的定义兜底和文本搜索共用。新文件要按同样的配置筛选。"""
+    info = detect_workspace(args.path, args.profile, args.arch, args.root)
+    root = Path(info["root"])
+    try:
+        files = (Path(info["cache"]) / "files.list").read_text(encoding="utf-8").splitlines()
+    except OSError:
+        files = []
+    if not files and info["indexed"] and which("global"):
+        # 旧版本完整构建没有保留 files.list，可直接从 GPATH 恢复候选路径。
+        result = run_global(info, ["-P", ".*"])
+        if result.returncode == 0:
+            files = result.stdout.splitlines()
+    current = posix_rel(Path(args.current).resolve(), root) if args.current else None
+    config = root / ".aivim-index.json"
+    changed = config.is_file() and config.stat().st_mtime > last_index_time(info["meta"] or {})
+    if not files or changed or (current and current not in files):
+        files = iter_files(root, info["profile"], info["arch"])
+    for name in files:
+        print(name)
+    return 0
 
 
 def move_orphans(root, key):
@@ -409,164 +428,93 @@ def move_orphans(root, key):
     return moved
 
 
-def run_gtags_full(root, cache, list_path):
-    tmp = Path(str(cache) + ".tmp-%d" % os.getpid())
-    if tmp.exists():
-        shutil.rmtree(str(tmp), ignore_errors=True)
-    tmp.mkdir(parents=True, exist_ok=True)
-    env = os.environ.copy()
-    env["GTAGSROOT"] = str(root)
-    env["GTAGSDBPATH"] = str(tmp)
-    env["LC_ALL"] = "C"
-    cmd = [which("gtags") or "gtags", "-f", str(list_path), "-o", str(tmp)]
-    t0 = time.time()
-    p = subprocess.run(cmd, cwd=str(root), env=env, text=True,
-                       stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    secs = time.time() - t0
-    if p.returncode != 0:
-        shutil.rmtree(str(tmp), ignore_errors=True)
-        raise RuntimeError("gtags failed (%d): %s" % (p.returncode, (p.stderr or p.stdout)[-2000:]))
-    if not db_ok(tmp):
-        shutil.rmtree(str(tmp), ignore_errors=True)
-        raise RuntimeError("gtags produced empty/incomplete DB: %s" % (p.stderr or "")[-1000:])
-
-    old = Path(str(cache) + ".old")
-    if cache.exists():
-        if old.exists():
-            shutil.rmtree(str(old), ignore_errors=True)
-        os.replace(str(cache), str(old))
-    os.replace(str(tmp), str(cache))
-    if old.exists():
-        shutil.rmtree(str(old), ignore_errors=True)
-    return secs, p.stderr
-
-
-def cmd_index_build(args):
-    info = detect_workspace(args.path, args.profile, args.arch, args.root)
+def write_index(info, incremental, lock_fd):
     root = Path(info["root"])
-    profile = info["profile"]
-    arch = info["arch"]
-    if info["indexed"] and not args.force:
-        out = dict(info)
-        out["ok"] = True
-        out["skipped"] = True
-        print(json.dumps(out, ensure_ascii=False))
-        return 0
-
-    t0 = time.time()
-    files = iter_files(root, profile, arch)
+    cache = Path(info["cache"])
+    started = time.time()
+    files = iter_files(root, info["profile"], info["arch"])
     if not files:
-        msg = "no source files found (root=%s profile=%s arch=%s)" % (root, profile, arch)
-        eprint(msg)
-        print(json.dumps({"ok": False, "error": msg}, ensure_ascii=False))
-        return 1
+        raise RuntimeError("no source files found (root=%s profile=%s)" % (root, info["profile"]))
 
-    cache = cache_dir(root, profile, arch)
-    cache.parent.mkdir(parents=True, exist_ok=True)
-    key = cache_key(root, profile, arch)
-    move_orphans(root, key)
-    list_path = write_list(cache, files)
-    try:
-        secs, stderr = run_gtags_full(root, cache, list_path)
-    except Exception as e:
-        print(json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False))
-        return 1
+    # 建库期间保留旧清单。成功后，完整库连同清单、元数据一起发布。
+    with tempfile.TemporaryDirectory(dir=str(cache.parent), prefix=cache.name + ".tmp-") as tmp:
+        stage = Path(tmp) / "index"
+        stage.mkdir()
+        paths = "\n".join(files)
+        listing = stage / "files.list"
+        listing.write_text(paths + "\n", encoding="utf-8")
+        db = cache if incremental else stage
+        meta = info["meta"] if incremental else {}
+        if incremental:
+            # GLOBAL 6.6 按整秒比较源码与 GTAGS 的 mtime。回看上次扫描开始的
+            # 那一秒，覆盖同秒写入和扫描过程中已读取文件的再次修改。
+            cutoff = meta.get("scan_started_at") or last_index_time(meta)
+            tags = cache / "GTAGS"
+            stat = tags.stat()
+            if cutoff and stat.st_mtime >= int(cutoff):
+                os.utime(tags, (stat.st_atime, int(cutoff) - 1))
+        else:
+            move_orphans(root, cache.name)
 
-    meta = {
-        "version": VERSION,
-        "root": str(root),
-        "profile": profile,
-        "arch": arch,
-        "files": len(files),
-        "built_at": time.time(),
-        "build_seconds": round(secs, 2),
-        "list_sha": hashlib.sha1("\n".join(files).encode("utf-8")).hexdigest(),
-        "gtags_stderr_tail": (stderr or "")[-2000:],
-    }
-    write_json(cache / "meta.json", meta)
-    out = {
-        "ok": True,
-        "root": str(root),
-        "profile": profile,
-        "arch": arch,
-        "cache": str(cache),
-        "files": len(files),
-        "seconds": round(time.time() - t0, 2),
-        "bytes": db_bytes(cache),
-    }
-    print(json.dumps(out, ensure_ascii=False))
-    return 0
-
-
-def cmd_index_update(args):
-    info = detect_workspace(args.path, args.profile, args.arch, args.root)
-    root = Path(info["root"])
-    profile = info["profile"]
-    arch = info["arch"]
-    cache = cache_dir(root, profile, arch)
-    if not (db_ok(cache) and (cache / "meta.json").exists()):
-        return cmd_index_build(argparse.Namespace(
-            path=str(root), profile=profile, arch=arch, root=None, force=False))
-
-    cache.mkdir(parents=True, exist_ok=True)
-    lock_path = cache / ".lock"
-    lock_fd = open(str(lock_path), "w")
-    try:
-        fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        lock_fd.close()
-        print(json.dumps({"ok": True, "busy": True, "root": str(root)}, ensure_ascii=False))
-        return 0
-
-    try:
+        env = dict(os.environ, GTAGSROOT=str(root), GTAGSDBPATH=str(db), LC_ALL="C")
+        cmd = [which("gtags") or "gtags"]
+        if incremental:
+            cmd.append("-i")
+        cmd.extend(["-f", str(listing), "-o", str(db)])
         t0 = time.time()
-        files = iter_files(root, profile, arch)
-        if not files:
-            print(json.dumps({"ok": False, "error": "no source files"}, ensure_ascii=False))
-            return 1
-        list_path = write_list(cache, files)
+        proc = subprocess.run(cmd, cwd=str(root), env=env, text=True, pass_fds=(lock_fd,),
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        if proc.returncode != 0 or not db_ok(db):
+            raise RuntimeError("gtags failed (%d): %s" % (proc.returncode, (proc.stderr or proc.stdout)[-2000:]))
 
-        env = os.environ.copy()
-        env["GTAGSROOT"] = str(root)
-        env["GTAGSDBPATH"] = str(cache)
-        env["LC_ALL"] = "C"
-        cmd = [which("gtags") or "gtags", "-i", "-f", str(list_path), "-o", str(cache)]
-        p = subprocess.run(cmd, cwd=str(root), env=env, text=True,
-                           stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        if p.returncode != 0:
-            print(json.dumps({
-                "ok": False,
-                "error": "gtags -i failed (%d): %s" % (p.returncode, (p.stderr or p.stdout)[-2000:]),
-            }, ensure_ascii=False))
-            return 1
-
-        meta = read_json(cache / "meta.json", {}) or {}
         meta.update({
-            "version": VERSION,
-            "root": str(root),
-            "profile": profile,
-            "arch": arch,
-            "files": len(files),
-            "updated_at": time.time(),
-            "update_seconds": round(time.time() - t0, 2),
-            "list_sha": hashlib.sha1("\n".join(files).encode("utf-8")).hexdigest(),
+            "version": VERSION, "root": str(root), "profile": info["profile"], "arch": info["arch"],
+            "files": len(files), "scan_started_at": started,
+            "list_sha": hashlib.sha1(paths.encode("utf-8")).hexdigest(),
         })
-        write_json(cache / "meta.json", meta)
-        print(json.dumps({
-            "ok": True,
-            "busy": False,
-            "root": str(root),
-            "files": len(files),
-            "seconds": round(time.time() - t0, 2),
-            "bytes": db_bytes(cache),
-        }, ensure_ascii=False))
-        return 0
-    finally:
+        if incremental:
+            meta.update(updated_at=time.time(), update_seconds=round(time.time() - started, 2))
+            os.replace(listing, cache / "files.list")
+            write_json(cache / "meta.json", meta)
+        else:
+            meta.update(built_at=time.time(), build_seconds=round(time.time() - t0, 2),
+                        gtags_stderr_tail=(proc.stderr or "")[-2000:])
+            write_json(stage / "meta.json", meta)
+            old = Path(tmp) / "previous"
+            if cache.exists():
+                os.replace(cache, old)
+            try:
+                os.replace(stage, cache)
+            except OSError:
+                if old.exists():
+                    os.replace(old, cache)
+                raise
+    return dict(make_info(root, info["profile"], info["arch"]), ok=True, busy=False,
+                files=len(files), seconds=round(time.time() - started, 2))
+
+
+def cmd_index_write(args):
+    info = detect_workspace(args.path, args.profile, args.arch, args.root)
+    cache = Path(info["cache"])
+    cache.parent.mkdir(parents=True, exist_ok=True)
+    # 锁放在被替换的目录外，多个 Neovim 进程的完整构建和增量更新共用。
+    with cache.with_suffix(".lock").open("a") as lock:
         try:
-            fcntl.flock(lock_fd, fcntl.LOCK_UN)
-        except Exception:
-            pass
-        lock_fd.close()
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            print(json.dumps({"ok": True, "busy": True, "root": info["root"]}, ensure_ascii=False))
+            return 0
+        info = make_info(info["root"], info["profile"], info["arch"])
+        if args.idx_cmd == "build" and info["indexed"] and not args.force:
+            result = dict(info, ok=True, skipped=True)
+        else:
+            try:
+                result = write_index(info, args.idx_cmd == "update" and info["indexed"], lock.fileno())
+            except (OSError, RuntimeError) as exc:
+                print(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False))
+                return 1
+    print(json.dumps(result, ensure_ascii=False))
+    return 0
 
 
 def cmd_index_status(args):
@@ -1069,6 +1017,13 @@ def main(argv=None):
     u.add_argument("--root")
     u.add_argument("--json", action="store_true")
 
+    f = idx_sub.add_parser("files", help="list search candidates relative to the workspace")
+    f.add_argument("path", nargs="?", default=".")
+    f.add_argument("--profile")
+    f.add_argument("--arch")
+    f.add_argument("--root")
+    f.add_argument("--current", help="refresh candidates if the open file is missing")
+
     s = idx_sub.add_parser("status", help="index status")
     s.add_argument("path", nargs="?", default=".")
     s.add_argument("--profile")
@@ -1106,10 +1061,10 @@ def main(argv=None):
             print("indexed: %s  stale: %s" % (info["indexed"], info["stale"]))
         return 0
     if args.cmd == "index":
-        if args.idx_cmd == "build":
-            return cmd_index_build(args)
-        if args.idx_cmd == "update":
-            return cmd_index_update(args)
+        if args.idx_cmd in ("build", "update"):
+            return cmd_index_write(args)
+        if args.idx_cmd == "files":
+            return cmd_index_files(args)
         if args.idx_cmd == "status":
             return cmd_index_status(args)
         if args.idx_cmd == "clean":
