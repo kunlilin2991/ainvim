@@ -47,7 +47,7 @@ class IndexTest(unittest.TestCase):
         self.source(".aivim-index.json", json.dumps({"skip_dirs": ["omit"], "exclude": ["*/ignore.c"]}))
         for path in (a, b):
             info = json.loads(self.run_cli("workspace", "detect", path, "--json"))
-            self.assertEqual((info["profile"], info["arch"]), ("qcom-kernel", "arm64"))
+            self.assertEqual((info["profile"], info["arch"]), ("platform-kernel", "arm64"))
         self.assertEqual(json.loads(self.run_cli("workspace", "detect", platform, "--json"))["profile"],
                          "android-platform")
         self.assertEqual(self.run_cli("index", "files", a).splitlines(), [
@@ -59,6 +59,16 @@ class IndexTest(unittest.TestCase):
             "profile": "generic-c", "include": ["vendor/one/apps"], "extensions": [".c"]
         }))
         self.assertEqual(self.run_cli("index", "files", a).splitlines(), ["vendor/one/apps/normal.c"])
+
+    def test_unknown_profile_cannot_create_an_index(self):
+        self.source("src/main.c", "int main(void) { return 0; }\n")
+        for args in (("--profile", "retired"), ()):
+            if not args:
+                self.source(".aivim-index.json", json.dumps({"profile": "retired"}))
+            with self.assertRaises(subprocess.CalledProcessError) as error:
+                self.run_cli("index", "update", *args)
+            self.assertIn("unknown profile", error.exception.stderr)
+            self.assertFalse((self.tmp / "cache" / "index").exists())
 
     def test_incremental_same_second_and_old_cache(self):
         src = self.source("src/file.c", "int old_name(void) { return 1; }\n")

@@ -3,7 +3,7 @@
 --  * 建库/增量交给 aicx.py,缓存永远在 ~/.cache/nvim-ai/index
 --  * 查询直接用 global,绝对路径进 quickfix
 --  * 打开新工作区时自动检测;没有索引则后台异步建
-local M = { VERSION = "2026-12-31.1" }
+local M = { VERSION = "2026-12-31.2" }
 local workspace = require("aivim.workspace")
 local python = workspace.python()
 local script = workspace.script()

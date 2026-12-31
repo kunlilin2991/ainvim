@@ -45,9 +45,9 @@ ANDROID_SKIP_DIRS = {
     "prebuilts", "prebuilt", "out", "build",
 }
 
-# 沿用 CLI 和已有缓存的 profile 标识，不依赖特定厂商目录。
-PLATFORM_KERNEL = "qcom-kernel"
+PLATFORM_KERNEL = "platform-kernel"
 KERNEL_PROFILES = ("kernel", PLATFORM_KERNEL)
+PROFILES = ("generic-c", "android-platform") + KERNEL_PROFILES
 PLATFORM_COMMON = Path("kernel_platform/common")
 
 
@@ -209,6 +209,9 @@ def detect_workspace(path, profile=None, arch=None, root=None):
     def workspace(directory, default, explicit=False):
         cfg = project_config(directory)
         prof = profile or cfg.get("profile") or default
+        # 旧编辑器会话可能传入已废弃的名称，不能按普通 C 工程扫描整棵平台树。
+        if prof not in PROFILES:
+            raise ValueError("unknown profile %r, expected one of %s" % (prof, ", ".join(PROFILES)))
         a = arch or cfg.get("arch")
         if not a and prof in KERNEL_PROFILES:
             kernel = directory / PLATFORM_COMMON if prof == PLATFORM_KERNEL else directory
@@ -1079,4 +1082,7 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except ValueError as exc:
+        sys.exit("aicx: %s" % exc)

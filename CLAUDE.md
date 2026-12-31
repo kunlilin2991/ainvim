@@ -45,7 +45,7 @@ AI 时代的 Neovim 配置 + 一键安装器，面向大型 C/C++ 代码库（�
 
 ## 索引 / MCP
 
-- `nvim-ai/tools/aicx.py`（Python 3.8 标准库）按目录识别 `qcom-kernel` / `kernel` / `android-platform` / `generic-c`，用 GNU GLOBAL 建合并索引，缓存 `~/.cache/nvim-ai/index`，不写源码树。
+- `nvim-ai/tools/aicx.py`（Python 3.8 标准库）按目录识别 `platform-kernel` / `kernel` / `android-platform` / `generic-c`，用 GNU GLOBAL 建合并索引，缓存 `~/.cache/nvim-ai/index`，不写源码树。
 - `aicx mcp` 暴露 gtags/rg 只读工具，注册名 `aivim-gtags`（`~/.claude.json`、`~/.codex/config.toml`）。
 - 新增工作区先跑 `aicx workspace detect`；必要时用 `.aivim-index.json` 覆盖。
 

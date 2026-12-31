@@ -48,11 +48,14 @@ docs/mcp.md
 
 ### 自动识别
 
-打开文件时按路径向上找工程根，自动选择 profile：
+打开文件时，索引器沿路径向上查找工程根，自动选择 profile。
 
-- 普通 C/C++ 工程
-- 平台类 repo
-- 内核/驱动类树（可选支持，不是硬约束）
+- `generic-c` 用于普通 C/C++ 工程。
+- `android-platform` 用于 Android 平台代码。
+- `kernel` 用于独立的 Linux 内核源码树。
+- `platform-kernel` 将平台的公共内核和识别到的外部内核模块放入同一份索引。
+
+命令行的 `--profile` 和项目配置的 `profile` 只接受上面四个名称。切换 profile 会使用独立的缓存。升级后若编辑器还在使用旧名称，请重启 Neovim，并检查项目配置中的 `profile`。
 
 首次打开已有源码文件时，Neovim 会在后台建库。完整构建先写临时目录，成功后一起替换数据库、`files.list` 和 `meta.json`。
 
