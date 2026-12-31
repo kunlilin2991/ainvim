@@ -3,7 +3,7 @@
 --  * 建库/增量交给 aicx.py,缓存永远在 ~/.cache/nvim-ai/index
 --  * 查询直接用 global,绝对路径进 quickfix
 --  * 打开新工作区时自动检测;没有索引则后台异步建
-local M = { VERSION = "2026-12-31.2" }
+local M = { VERSION = "2026-12-31.3" }
 local workspace = require("aivim.workspace")
 local python = workspace.python()
 local script = workspace.script()
@@ -544,8 +544,18 @@ local TAG_MAX = 200
 
 local function tag_items_from_text(out, pattern, root)
   local items = {}
+  local word = pattern:match("^[%a_][%w_]*$") and ("%f[%w_]" .. pattern .. "%f[^%w_]")
   for _, hit in ipairs(parse_grep(out, TAG_MAX, root)) do
-    items[#items + 1] = { name = pattern, filename = hit.filename, cmd = tostring(hit.lnum) }
+    local cmd = tostring(hit.lnum)
+    if word then
+      -- 返回类型可能与函数同名，优先选紧接参数列表的完整标识符。
+      local col = hit.text:find(word .. "%s*%(") or hit.text:find(word)
+      if col then
+        -- 与 Neovim 的 LSP tagfunc 一致，\%c 和 Lua 的 find 都使用从 1 开始的字节列。
+        cmd = string.format([[/\%%%dl\%%%dc/]], hit.lnum, col)
+      end
+    end
+    items[#items + 1] = { name = pattern, filename = hit.filename, cmd = cmd }
   end
   return items
 end

@@ -2,12 +2,13 @@
 assert(vim.env.AIVIM_TEST_ROOT == vim.fn.getcwd(), "Run through test_index.py in a temporary workspace")
 local idx = require("aivim.index")
 require("config.keymaps")
+vim.o.startofline = false
 local file = vim.fn.getcwd() .. "/driver code.c"
 local function write(path, name)
   vim.fn.writefile({
-    "static int " .. name .. "(void) { return 1; }",
+    "static\tint /* " .. name .. "_helper */ " .. name .. "(void) { return 1; }",
     "int caller(void) {",
-    "    return " .. name .. "();",
+    "\treturn " .. name .. "();",
     "}",
   }, path)
 end
@@ -47,17 +48,20 @@ local function expect_index(name, count)
   assert(res.code == 0 and res.stdout:find(":1:", 1, true), name .. " missing from GLOBAL")
 end
 
-local function jump(expected_searches)
-  vim.api.nvim_win_set_cursor(0, { 3, 12 })
+local function jump(name, offset, expected_searches)
+  local from = assert(vim.fn.getline(3):find(name, 1, true)) + offset
+  local target = assert(vim.fn.getline(1):find(name .. "(", 1, true))
+  vim.api.nvim_win_set_cursor(0, { 3, from - 1 })
   vim.api.nvim_feedkeys(vim.keycode("<C-\\>"), "mx", false)
   assert(vim.fn.line(".") == 1 and searches == expected_searches)
+  assert(vim.fn.col(".") == target, ("expected column %d, got %d"):format(target, vim.fn.col(".")))
   vim.api.nvim_feedkeys(vim.keycode("<C-t>"), "mx", false)
-  assert(vim.fn.line(".") == 3)
+  assert(vim.fn.line(".") == 3 and vim.fn.col(".") == from)
 end
 
 write(file, "jump_here")
 vim.cmd.edit(vim.fn.fnameescape(file))
-jump(1) -- 旧库未命中，清单仅有一个文件，且同名定义所在的 ignored 目录被排除。
+jump("jump_here", 0, 1) -- 旧库未命中，清单仅有一个文件，且同名定义所在的 ignored 目录被排除。
 idx.text("jump_here")
 assert(#vim.fn.getqflist() == 2)
 vim.cmd.cclose()
@@ -66,7 +70,9 @@ for _ = 1, 5 do
   vim.cmd("doautocmd FocusGained")
 end
 expect_index("jump_here", 1)
-jump(1) -- 已更新，走 GLOBAL。
+for _, offset in ipairs({ 0, 4, #"jump_here" - 1 }) do
+  jump("jump_here", offset, 1) -- 已更新，走 GLOBAL。
+end
 
 write(file, "external")
 vim.cmd("doautocmd FocusGained")
@@ -89,7 +95,7 @@ expect_index("saved_here", 5)
 local new = vim.fn.getcwd() .. "/new file.c"
 write(new, "new_file")
 vim.cmd.edit(vim.fn.fnameescape(new))
-jump(2)
+jump("new_file", 2, 2)
 expect_index("new_file", 6)
 write(file, "switch_back")
 vim.cmd("buffer #")

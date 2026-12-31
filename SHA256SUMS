@@ -1,6 +1,6 @@
 b1378e92da39da436bf6e1634b46c980c3de4a3e9b727dc522d91928c23e37aa  ./.gitignore
 37a190ba7cba8cd01e7aa2f201c8552121003bd4edcc1523f1d6544b7da2d43e  ./CLAUDE.md
-a0ab913f031b7fc633e6552bb388b8848c5a8dbc833c09df7ebd432431a800f9  ./MANIFEST.txt
+36b5943397b2f0230c6fec08485e0c051a6eeddcd6d83d43c5d11bf3676009fd  ./MANIFEST.txt
 b9a6f3660eeb8e3859942a5fdc97bc9273225218995b34bc6c2acdc07ff6a98e  ./README-INSTALL.md
 f275cd545e34bb3deec12d9d5a3291cb8f7534c9917dcc48f2ffac7e2b5df770  ./README.md
 78a7cf81ca55be373c457b04f8293b09f4864cf898e8c4a648205cfd8d875d30  ./REQUIREMENTS.md
@@ -19,7 +19,7 @@ cfb13d0eadb590967d4440c255d92ab8219b2bc7a6652612caf96a2d4e51429d  ./nvim-ai/init
 c5e6e47a04e9afbf60e324cdbc6728357a63ef1eb10b68eb46539e57c02eb56b  ./nvim-ai/lazyvim.json
 33b1335adab663aadc4a144240b3f33d6769d44000ecd2f251bdbbeb040b221d  ./nvim-ai/lua/aivim/agent_term.lua
 70961a71523286e40d794cfdba2ff7837fe1dfb233d7474491f0b1a9180cbd4b  ./nvim-ai/lua/aivim/blink.lua
-1ffd1dcab441f7c3ada79c1ee14738f0bbf20d02111589e421f2243c53ec3d4e  ./nvim-ai/lua/aivim/index.lua
+c362c598643a88cdbc24ee678044cbb05f185ab0af7e397292e38692e9f0bcb1  ./nvim-ai/lua/aivim/index.lua
 8474fc2f21423cc21dfe451668bbc72554dd369d41a8ed36632c6dd7e37465f6  ./nvim-ai/lua/aivim/workspace.lua
 7c56e4a982dfbbe15b06fa880b3f838518ed2f3428eb4f49e216f23f159bf35a  ./nvim-ai/lua/config/autocmds.lua
 d3d70217dbaf2ea822bb17591def3c74f62e210505990561fc5eb448d0153b0f  ./nvim-ai/lua/config/keymaps.lua
@@ -36,7 +36,7 @@ aea34595c6ea5c887a99d46783ae43490089f157a33a1d8d105a91a9676721f2  ./nvim-ai/lua/
 ea890e31947f207f62d1b5f0946d3848c1c329accdf5fe7473bde50b28e64ee8  ./nvim-ai/lua/plugins/treesitter.lua
 a0f846940579b10d426ce0987345cbc08f7b993f0cc221f8bdf8fc9578f2628a  ./nvim-ai/scripts/bootstrap.sh
 5481cca7b4263637f10f3c85da1d2d78375d486b7039cdf823a6ec2ddf6902ce  ./nvim-ai/scripts/check.lua
-65da13bf0d35f77d52467322047b7bf88c08b0955b8abdf8474512bd6ef2b480  ./nvim-ai/tests/index.lua
+71437a05d1de11dab4ee1ff57beecd9b5269a06e24a3543ddc5a3e394f8c6669  ./nvim-ai/tests/index.lua
 a2ad78bebc5ec70f105dd9311b9478efdc3cf5bc332a0ff3589f221ab1b1b9da  ./nvim-ai/tests/test_index.py
 f7bee29f785b3bed5b77c65791e5d464c17b5fa05dd7336ed21f99a17bc9627e  ./nvim-ai/tools/aicx.py
 d102105ad92583fbeda6404ec169e38141de337116673f401678f7d5c6c005e7  ./scripts/make-offline-bundle.sh
