@@ -24,7 +24,7 @@ d102d0ef961f53caa33684027622d5c90bc6a79796ede23e0c3f8b6c41bab9ca  ./nvim-ai/lua/
 7c56e4a982dfbbe15b06fa880b3f838518ed2f3428eb4f49e216f23f159bf35a  ./nvim-ai/lua/config/autocmds.lua
 d3d70217dbaf2ea822bb17591def3c74f62e210505990561fc5eb448d0153b0f  ./nvim-ai/lua/config/keymaps.lua
 3f693a177127cca3b97992c6041a182ba520059671cf44c84964df9e221e26fe  ./nvim-ai/lua/config/lazy.lua
-a65254dc55b50c907c8ede6aed8c42d4a1938e45c6aa745441415623d1500fbe  ./nvim-ai/lua/config/options.lua
+29ae6daab6d0a1033c7de6dd62f3abcb26017d0906f22bd6768cdde3bc484037  ./nvim-ai/lua/config/options.lua
 55d19216178b38f27e01f433c60ce56a3976785fd9de3b0dc8571ec1d4bb5adf  ./nvim-ai/lua/plugins/ai.lua
 ec70d0833b0b4569f0a622794b276fd53aaaaf22e9b4b6f5dded11efaa3d55b1  ./nvim-ai/lua/plugins/bufferline.lua
 c9d2ace736ed75ec4c443ccad66f3541169ffd74fac77989174e181e75cbcad4  ./nvim-ai/lua/plugins/colorscheme.lua

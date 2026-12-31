@@ -31,6 +31,9 @@ properties.tab_width = nil
 opt.number = true
 opt.relativenumber = true
 
+-- 长行按窗口宽度折行显示，不插入换行符
+opt.wrap = true
+
 -- 光标行/列(vimrc: cursorline; cursorcolumn 被注释)
 opt.cursorline = true
 opt.cursorcolumn = false
